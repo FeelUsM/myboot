@@ -2,10 +2,10 @@
 set -xueo pipefail
 
 nasm -f bin mbr.asm -o mbr.bin
-nasm -f bin mbr-next.asm -o mbr-next.bin
+nasm -f bin mbr-next.asm -o mbr-next.bin -l mbr-next.lst
 
 FS_POS=$(awk '/MBR_NEXT_NUM_SECTORS/ {print $3 + 1}' mbr-next.inc)
-MBR_NEXT_SIZE=$(awk '/MBR_NEXT_NUM_SECTORS/ {print $3 + 1}' mbr-next.inc)
+MBR_NEXT_SIZE=$(awk '/MBR_NEXT_NUM_SECTORS/ {print $3}'     mbr-next.inc)
 
 # Пустой образ
 dd if=/dev/zero of=fat32.img bs=1M count=64
@@ -18,7 +18,7 @@ start=$FS_POS, size=+, type=ef, bootable
 EOF
 
 # форматируем FAT32
-mkfs.fat -F 32 --offset=$FS_POS fat32.img
+mkfs.fat -F 32 --offset=$FS_POS -s 8 fat32.img
 
 # ВАЖНО: пишем ТОЛЬКО 446 байт в сектор 0 — таблица разделов остаётся целой!
 dd if=mbr.bin of=fat32.img bs=1 count=446 conv=notrunc
@@ -30,14 +30,15 @@ bash make.bash
 popd
 
 if true; then # MBR mode
+	# https://chat.deepseek.com/share/hhqh95kfciu7uwllup
 	LOOP=$(sudo losetup -Pf --show --direct-io=on fat32.img)
 	echo LOOP=$LOOP
 	sudo mkdir -p mnt
 	sudo mount ${LOOP}p1 mnt
 
 	# Копируем EFI-файлы (для UEFI-загрузки)
-	sudo mkdir -p mnt/EFI/BOOT
-	sudo cp root/*.EFI mnt/EFI/BOOT/
+	# sudo mkdir -p mnt/EFI/BOOT
+	# sudo cp root/*.EFI mnt/EFI/BOOT/
 	sudo cp root/*.BIN mnt
 
 	sudo umount mnt

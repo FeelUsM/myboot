@@ -1,3 +1,5 @@
+%include "mbr-next.inc"
+
 BITS 16
 ORG 0x7C00
 
@@ -45,7 +47,7 @@ drive db 0
 align 16
 dap:
     db 16, 0          ; размер DAP, зарезервировано
-    dw 4              ; 3 сектора + BPB
+    dw MBR_NEXT_NUM_SECTORS              ;
     dw 0x7E00         ; смещение буфера
     dw 0x0000         ; сегмент буфера
     dq 1              ; LBA начала = 1
