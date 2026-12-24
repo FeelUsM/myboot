@@ -1,4 +1,4 @@
-%define MBR_NEXT_NUM_SECTORS 8
+%define MBR_NEXT_NUM_SECTORS 10
 
 %define MBR_NEXT_SEG 0
 %define MBR_NEXT_ORG 0x7E00

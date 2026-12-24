@@ -4,7 +4,7 @@
 
 BITS 16
 ORG 0x7E00
-MBR_NEXT_BASE      equ 0x7C00
+MBR_NEXT_BASE      equ 0x7E00
 
 
 ; нотация:
@@ -48,26 +48,6 @@ mbr_next_print_esi_far:
 	call print_esi
 	pop ds
 	retf
-
-%macro TF_SET 0
-	push ax
-	pushf
-	pop ax
-	or ax, 0x0100
-	push ax
-	popf
-	pop ax
-%endmacro
-
-%macro TF_CLEAR 0
-	push ax
-	pushf
-	pop ax
-	and ax, ~0x0100
-	push ax
-	popf
-	pop ax
-%endmacro
 
 %macro print_char 1
 	mov al, %1
@@ -283,6 +263,7 @@ disasm_str: db 64 dup (0)
 disasm:
 	mov al, es:[esi]
 	inc esi
+	mov ebp, ebx
 
 	cmp al, 0x40
 	jae .ae40
@@ -425,50 +406,16 @@ disasm:
 	jmp disasm
   .next67:
 disasm_unknown:
-	test ebx,1
+	test ebp,1
 	jz .no_op_size
 	print_str_4_letters 'o', '3', '2', ':'
   .no_op_size:
-	test ebx,2
+	test ebp,2
 	jz .no_addr_size
 	print_str_4_letters 'a', '3', '2', ':'
   .no_addr_size:
-	test ebx,7*4
-	jz .no_seg
-	mov ecx, ebx
-	and ecx, 7*4
+	call print_seg
 
-	cmp ecx, 1*4
-	jne .no_es
-	print_str_3_letters 'e', 's', ':'
-	jmp .no_seg
-  .no_es:
-	cmp ecx, 2*4
-	jne .no_cs
-	print_str_3_letters 'c', 's', ':'
-	jmp .no_seg
-  .no_cs:
-	cmp ecx, 3*4
-	jne .no_ss
-	print_str_3_letters 's', 's', ':'
-	jmp .no_seg
-  .no_ss:
-	cmp ecx, 4*4
-	jne .no_ds
-	print_str_3_letters 'd', 's', ':'
-	jmp .no_seg
-  .no_ds:
-	cmp ecx, 5*4
-	jne .no_fs
-	print_str_3_letters 'f', 's', ':'
-	jmp .no_seg
-  .no_fs:
-	cmp ecx, 6*4
-	jne .no_gs
-	print_str_3_letters 'g', 's', ':'
-	jmp .no_seg
-  .no_gs:
-  .no_seg:
 	print_str_3_letters '?', '?', '?'
 	mov [edi],0
 	stc
@@ -551,6 +498,21 @@ print_arithm_name_str:
 	ret
 
 disasm_rm8_r8:
+	mov al, es:[esi]
+	inc esi
+	push ax
+
+	call print_rm8
+	mov [edi], ','
+	inc edi
+	mov [edi], ' '
+	inc edi
+
+	pop ax
+	shr al, 3
+	and al, 7
+	call print_r8
+
 	mov [edi], 0
 	stc
 	ret
@@ -576,9 +538,345 @@ disasm_al_imm8:
 	clc
 	ret
 disasm_eAX_imm1632:
+	test ebp,1
+	jz .no_op_size
+	mov byte[edi], 'e'
+	inc edi
+  .no_op_size:
+	print_str_3_letters 'a', 'x', ','
+	print_str_3_letters ' ', '0', 'x'
+
+	test ebp,1
+	jz .no_op_size2
+	mov ax, es:[esi]
+	inc esi
+	inc esi
+	call print_hex16_str
+	jmp .end
+  .no_op_size2:
+	mov eax, es:[esi]
+	add esi, 4
+	call print_hex32_str
+  .end:
 	mov [edi], 0
 	stc
 	ret
+
+print_rm8:
+	mov cl, al
+	shr cl, 6 ; mod
+	and al, 7 ; r/m
+
+	cmp cl, 3
+	jne .addr
+	call print_r8
+	ret
+  .addr:
+	push ax
+	push cx
+	print_str_4_letters 'b', 'y', 't', 'e'
+	mov [edi], ' '
+	inc edi
+	pop cx
+	pop ax
+	call print_addr
+	ret
+
+print_addr: ; принимает al, cl
+	push ax
+	push cx
+	call print_seg
+	mov [edi], '['
+	inc edi
+	pop cx
+	pop ax
+
+	test ebp, 2
+	jnz .addr32
+
+	cmp cl, 0
+	jne .no_disp_exception16
+	cmp al,6
+	jne .no_disp_exception16
+	mov [edi], '0'
+	inc edi
+	mov [edi], 'x'
+	inc edi
+	mov ax, es:[esi]
+	inc esi
+	inc esi
+	call print_hex16_str
+	jmp .end
+  .no_disp_exception16:
+	push cx
+
+	cmp ax, 0
+	jne .not0_16
+	print_str_4_letters 'b', 'x', '+', 's'
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not0_16:
+	cmp ax, 1
+	jne .not1_16
+	print_str_4_letters 'b', 'x', '+', 'd'
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not1_16:
+	cmp ax, 2
+	jne .not2_16
+	print_str_4_letters 'b', 'p', '+', 's'
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not2_16:
+	cmp ax, 3
+	jne .not3_16
+	print_str_4_letters 'b', 'p', '+', 'd'
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not3_16:
+	cmp ax, 4
+	jne .not4_16
+	mov [edi], 's'
+	inc edi
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not4_16:
+	cmp ax, 5
+	jne .not5_16
+	mov [edi], 'd'
+	inc edi
+	mov [edi], 'i'
+	inc edi
+	jmp .disp
+   .not5_16:
+	cmp ax, 6
+	jne .not6_16
+	mov [edi], 'b'
+	inc edi
+	mov [edi], 'p'
+	inc edi
+	jmp .disp
+   .not6_16:
+	cmp ax, 7
+	jne .not7_16
+	mov [edi], 'b'
+	inc edi
+	mov [edi], 'x'
+	inc edi
+	jmp .disp
+   .not7_16:
+	mov [edi], '?'
+	inc edi
+	mov [edi], '?'
+	inc edi
+	jmp .disp
+
+  .addr32:
+	cmp cl, 0
+	jne .no_disp_exception32
+	cmp al,5
+	jne .no_disp_exception32
+	mov [edi], '0'
+	inc edi
+	mov [edi], 'x'
+	inc edi
+	mov eax, es:[esi]
+	add esi, 4
+	call print_hex32_str
+	jmp .end
+  .no_disp_exception32:
+	push cx
+	cmp al, 4
+	je .sib
+	call print_r32
+	jmp .disp
+  .sib:
+	mov bl, es:[esi]
+	inc esi
+	push bx
+	mov al, bl
+	and al, 7
+	call print_r32
+
+	pop cx
+	mov al, cl
+	shr al,3
+	and al,7
+	cmp al, 4
+	je .disp
+	push cx
+	call print_r32
+	pop cx
+	shr cl, 6
+	cmp cl,0
+	je .disp
+	mov [edi], '*'
+	inc edi
+	mov al, 1
+	shl al, cl
+	call print_hex4_str
+	; jmp .disp
+
+  .disp:
+	pop cx
+	cmp cl,0
+	je .end
+	cmp cl,1
+	jne .disp2
+	; знаковый вывод числа
+	mov al, es:[esi]
+	inc esi
+	cmp al, 0
+	jge .positive
+	push ax
+	print_str_3_letters '-', '0', 'x'
+	pop ax
+	neg al
+	call print_hex8_str
+	jmp .end
+   .positive:
+	push ax
+	print_str_3_letters '+', '0', 'x'
+	pop ax
+	call print_hex8_str
+	jmp .end
+   .disp2:
+	print_str_3_letters '+', '0', 'x'
+	test ebx, 2
+	jnz .disp32
+	mov ax, es:[esi]
+	inc esi
+	inc esi
+	call print_hex16_str
+	jmp .end
+   .disp32:
+	mov eax, es:[esi]
+	add esi, 4
+	call print_hex32_str
+  .end:
+	mov [edi], ']'
+	inc edi
+	ret
+
+
+print_r8:
+	cmp al, 0
+	jne .no0
+	mov [edi], 'a'
+	inc edi
+	mov [edi], 'l'
+	inc edi
+	ret
+  .no0:
+	cmp al, 1
+	jne .no1
+	mov [edi], 'c'
+	inc edi
+	mov [edi], 'l'
+	inc edi
+	ret
+  .no1:
+	cmp al, 2
+	jne .no2
+	mov [edi], 'd'
+	inc edi
+	mov [edi], 'l'
+	inc edi
+	ret
+  .no2:
+	cmp al, 3
+	jne .no3
+	mov [edi], 'b'
+	inc edi
+	mov [edi], 'l'
+	inc edi
+	ret
+  .no3:
+	cmp al, 4
+	jne .no4
+	mov [edi], 'a'
+	inc edi
+	mov [edi], 'h'
+	inc edi
+	ret
+  .no4:
+	cmp al, 5
+	jne .no5
+	mov [edi], 'c'
+	inc edi
+	mov [edi], 'h'
+	inc edi
+	ret
+  .no5:
+	cmp al, 6
+	jne .no6
+	mov [edi], 'd'
+	inc edi
+	mov [edi], 'h'
+	inc edi
+	ret
+  .no6:
+	cmp al, 7
+	jne .no3
+	mov [edi], 'b'
+	inc edi
+	mov [edi], 'h'
+	inc edi
+	ret
+  .no7:
+	mov [edi], '?'
+	inc edi
+	mov [edi], '?'
+	inc edi
+	ret
+
+print_r32:
+	ret
+
+print_seg:
+	test ebp,7*4
+	jz .no_seg
+	mov ecx, ebp
+	and ecx, 7*4
+
+	cmp ecx, 1*4
+	jne .no_es
+	print_str_3_letters 'e', 's', ':'
+	jmp .no_seg
+  .no_es:
+	cmp ecx, 2*4
+	jne .no_cs
+	print_str_3_letters 'c', 's', ':'
+	jmp .no_seg
+  .no_cs:
+	cmp ecx, 3*4
+	jne .no_ss
+	print_str_3_letters 's', 's', ':'
+	jmp .no_seg
+  .no_ss:
+	cmp ecx, 4*4
+	jne .no_ds
+	print_str_3_letters 'd', 's', ':'
+	jmp .no_seg
+  .no_ds:
+	cmp ecx, 5*4
+	jne .no_fs
+	print_str_3_letters 'f', 's', ':'
+	jmp .no_seg
+  .no_fs:
+	cmp ecx, 6*4
+	jne .no_gs
+	print_str_3_letters 'g', 's', ':'
+	jmp .no_seg
+  .no_gs:
+  .no_seg:
+  	ret
+
 
 trace_handler:
 	pushad
@@ -594,6 +892,7 @@ trace_handler:
 
 	mov ax, [old_ip]
 	mov si, ax
+	sub ax, [code_base]
 	call print_hex16
 	print_char ':'
 	print_char ' '
@@ -606,18 +905,18 @@ trace_handler:
 	jmp .use_ip
   .default:
 	mov di, si
-  	add di, 16
-  	jnc .use_ip
-  	mov di, -1
+	add di, 16
+	jnc .use_ip
+	mov di, -1
   .use_ip:
 	movzx esi, si
 	movzx edi, di
-  	call print_bytes
-  	print_char 13
-  	print_char 10
+	call print_bytes
+	print_char 13
+	print_char 10
 
-	;mov esi, mes_hello_trace
-	;call print_esi
+	mov esi, mes_hello_trace
+	call print_esi
 
 ; --- регистры ---
   %macro print_register 4
@@ -690,10 +989,9 @@ trace_handler:
 	mov di, 0x7C02
 	movzx esi, si
 	movzx edi, di
-  	call print_words
-  	print_char 13
-  	print_char 10
-
+	call print_words
+	print_char 13
+	print_char 10
 
 ; --- сегментные регистры ---
 
@@ -703,27 +1001,40 @@ trace_handler:
 
 	mov ax, [bp+36]
 	mov si, ax
+	sub ax, [code_base]
 	call print_hex16
 	print_char ':'
 	print_char ' '
+
+	mov edi,disasm_str
+	mov byte[edi],0
+	test byte[disasm_enabled],0xFF
+	stc
+	jz .disasm_disabled
+	mov ebx, 0
+	call disasm
+  .disasm_disabled:
+
+	mov edi, esi
+	mov esi, [bp+36]
+	jnc .use_ip2
+
 	mov di, si
-  	add di, 16
-  	jnc .use_ip2
-  	mov di, -1
+	add di, 16
+	jnc .use_ip2
+	mov di, -1
   .use_ip2:
 	movzx esi, si
 	movzx edi, di
 	push esi
-  	call print_bytes
-  	pop esi
+	call print_bytes
+	pop esi
 
-  	;mov edi,disasm_str
-  	;call disasm
-  	;mov esi, disasm_str
-  	;call print_esi
+	mov esi, disasm_str
+	call print_esi
 
-  	print_char 13
-  	print_char 10
+	print_char 13
+	print_char 10
 
 ; --- final ---
 	mov si, [bp+36]
@@ -745,6 +1056,8 @@ trace_handler:
 	iret
 mes_hello_trace: db 'hello trace', 13,10,0
 old_ip: dw 0
+disasm_enabled: db 0
+code_base: dw 0x7E00 ; будет вычитать из ip при отображении
 
 main1:
 	cli
@@ -759,25 +1072,23 @@ main1:
 	mov word [4], trace_handler
 	mov word [6], 0
 
-	mov di, 0
-  .count_loop:
-	mov ax, di
-	call print_hex4
-	inc di
-	cmp di,16
-	jb .count_loop
+	;mov di, 0
+  ;.count_loop:
+	;mov ax, di
+	;call print_hex4
+	;inc di
+	;cmp di,16
+	;jb .count_loop
 
-	print_char ' '
+	;print_char ' '
 
-	mov eax, 0x1357_ACEF
-	call print_hex32
+	;mov eax, 0x1357_ACEF
+	;call print_hex32
 
-	print_char ' '
+	;print_char ' '
 
 	mov esi, mes_Hello_next_MBR
 	call print_esi
-
-	TF_SET
 
 	print_char '1'
 
@@ -789,6 +1100,8 @@ main1:
 	call load_BPB ; ()
 
 	print_char '3'
+
+	;TF_SET
 
 	mov dword [current_sector], 0xFFFFFFFF
 	mov ebx, [BPB_pos+0x2C]     ; root directory first cluster
@@ -818,6 +1131,8 @@ main1:
 	call load_file ; (from=ebx, to=eax) -> eax/*ignore*/
 
 	print_char '6'
+	print_char 13
+	print_char 10
 
 	%define BOOT_SEG (boot_bin_pos >> 4)
 	%define BOOT_OFF (boot_bin_pos & 0xF)
@@ -1022,23 +1337,23 @@ load_cluster:
   .mes_file_too_big:           db 'file too big',13,10,0
   .mes_cant_load_file_sector:  db 'cant load file sector',13,10,0
 
-; ---- загрузить файл, начинающийся с кластера EBX, по адресу EAX, -> EAX - позиция за концом файла в памяти ----
+; ---- загрузить файл, начинающийся с кластера EBX, по адресу EAX, вернуть EAX - позицию за концом файла в памяти ----
 ; ESI, EDI - начальный и законечный сектора в файле
 load_file:
 	xor ecx, ecx ; счётчик секторов
-  .next_cluster
-	push eax
-	push ebx
+  .next_cluster:
+	push eax ; адрес
+	push ebx ; номер кластера
 
 	cmp ebx, 0x0FFFFFF8 ; проверяем последний ли кластер
 	jae .done
 
-	push ecx
-	print_char 13
-	print_char 10
-	mov ax,cx
-	call print_hex16
-	pop ecx
+	;push ecx
+	;print_char 13
+	;print_char 10
+	;mov ax,cx
+	;call print_hex16
+	;pop ecx
 
 	; if(esi>ecx) {
 	;   if(esi - ecx  > byte [BPB_pos+0xD]) goto .need_not_load
@@ -1072,45 +1387,37 @@ load_file:
 	mov eax, 0xFF
   .count_not_overflow:
 	mov dh, al
-	pop ebx
-	pop eax
+	pop ebx ; номер кластера
+	pop eax ; адрес
 
-	push ecx
-
-	push edx
-	print_char ' '
-	mov ax,dx
-	call print_hex16
-	pop edx
+	push ecx ; счётчик
+	push ebx ; номер кластера
 
 	call load_cluster ; (from=ebx,to=eax)->eax
-	push eax
+	pop ebx ; номер кластера
+	push eax ; адрес
 
 	jmp .need_not_load_2
   .need_not_load:
-	push ecx
-	print_char 'N'
-	pop ecx
-
-	pop ebx
-	pop eax
-	push ecx
-	push eax
+	pop ebx ; номер кластера
+	pop eax ; адрес
+	push ecx ; счётчик
+	push eax ; адрес
   .need_not_load_2:
 
 	mov eax, ebx
 	call get_FAT_value ; (eax)->eax
-	mov ebx, eax
+	mov ebx, eax ; номер кластера
 
-	pop eax
-	pop ecx
+	pop eax ; адрес
+	pop ecx ; счётчик
 	movzx edx, byte [BPB_pos+0xD]
 	add ecx, edx
 
 	jmp .next_cluster
   .done:
-	pop ebx
-	pop eax
+	pop ebx ; номер кластера
+	pop eax ; адрес
 	ret
 
 ; ---- найти файл в папке ----
